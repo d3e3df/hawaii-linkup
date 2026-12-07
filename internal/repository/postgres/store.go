@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -114,29 +117,18 @@ func loadPair(ctx context.Context, querier rowQuerier, key domain.PairKey) (doma
 		return domain.Pair{}, fmt.Errorf("postgres: %w: %+v", domainerrors.ErrInvalidPairKey, key)
 	}
 	pair := domain.NewPair(key)
-	if err := querier.QueryRow(ctx,
-		"SELECT EXISTS (SELECT 1 FROM reactions WHERE actor_id = $1 AND target_id = $2)",
-		key.Low, key.High,
-	).Scan(&pair.LowLiked); err != nil {
-		return domain.Pair{}, fmt.Errorf("postgres: load low reaction: %w", databaseError(err))
+	var matchActive *bool
+	err := querier.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM reactions WHERE actor_id = $1 AND target_id = $2),
+		       EXISTS (SELECT 1 FROM reactions WHERE actor_id = $2 AND target_id = $1),
+		       (SELECT active FROM matches WHERE low_id = $1 AND high_id = $2)
+	`, key.Low, key.High).Scan(&pair.LowLiked, &pair.HighLiked, &matchActive)
+	if err != nil {
+		return domain.Pair{}, fmt.Errorf("postgres: load pair: %w", databaseError(err))
 	}
-	if err := querier.QueryRow(ctx,
-		"SELECT EXISTS (SELECT 1 FROM reactions WHERE actor_id = $1 AND target_id = $2)",
-		key.High, key.Low,
-	).Scan(&pair.HighLiked); err != nil {
-		return domain.Pair{}, fmt.Errorf("postgres: load high reaction: %w", databaseError(err))
-	}
-	var matchActive bool
-	err := querier.QueryRow(ctx,
-		"SELECT active FROM matches WHERE low_id = $1 AND high_id = $2",
-		key.Low, key.High,
-	).Scan(&matchActive)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return domain.Pair{}, fmt.Errorf("postgres: load match: %w", databaseError(err))
-	}
-	if err == nil {
+	if matchActive != nil {
 		pair.MatchState = domain.MatchStateInactive
-		if matchActive {
+		if *matchActive {
 			pair.MatchState = domain.MatchStateActive
 		}
 	}
@@ -281,5 +273,23 @@ func databaseError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w: %w", domainerrors.ErrDatabaseTimeout, err)
 	}
+	if connectionFailure(err) {
+		return fmt.Errorf("%w: %w", domainerrors.ErrDatabaseUnavailable, err)
+	}
 	return err
+}
+
+func connectionFailure(err error) bool {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "57P01", "57P02", "57P03", "42P01", "42703":
+			return true
+		}
+		return strings.HasPrefix(pgErr.Code, "08")
+	}
+	var connectErr *pgconn.ConnectError
+	var netErr net.Error
+	return errors.As(err, &connectErr) || errors.As(err, &netErr) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed)
 }

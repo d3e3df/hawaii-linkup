@@ -72,6 +72,10 @@ func NewClient(config Config) (*Client, error) {
 	}, nil
 }
 
+func (c *Client) Close() {
+	c.httpClient.CloseIdleConnections()
+}
+
 func (c *Client) Get(ctx context.Context, id string) (domain.User, error) {
 	if id == "" {
 		return domain.User{}, errors.New("profile client: empty id")

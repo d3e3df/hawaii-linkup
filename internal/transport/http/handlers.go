@@ -38,6 +38,7 @@ type PairStorage interface {
 type Option func(*Handler)
 
 type Handler struct {
+	runtime         Runtime
 	recommendations RecommendationService
 	requestBudget   time.Duration
 	discovery       DiscoveryService
@@ -76,16 +77,18 @@ func NewHandler(
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
-	mux.Handle("GET /v1/me/discovery", h.withIdentity(http.HandlerFunc(h.discover)))
+	mux.HandleFunc("GET /livez", h.health)
+	mux.HandleFunc("GET /readyz", h.ready)
+	mux.Handle("GET /v1/me/discovery", h.business(h.discover))
 	if h.recommendations != nil {
-		mux.Handle("GET /v1/me/recommendations", h.withIdentity(http.HandlerFunc(h.recommend)))
+		mux.Handle("GET /v1/me/recommendations", h.business(h.recommend))
 	}
-	mux.Handle("PUT /v1/me/likes/{targetID}", h.withIdentity(http.HandlerFunc(h.like)))
-	mux.Handle("DELETE /v1/me/likes/{targetID}", h.withIdentity(http.HandlerFunc(h.withdraw)))
-	mux.Handle("PUT /v1/me/blocks/{targetID}", h.withIdentity(http.HandlerFunc(h.block)))
-	mux.Handle("GET /v1/profiles/{userID}", h.withIdentity(http.HandlerFunc(h.getProfile)))
-	mux.Handle("PUT /v1/profiles/{userID}", h.withIdentity(http.HandlerFunc(h.updateProfile)))
-	mux.Handle("GET /v1/me/pairs/{targetID}", h.withIdentity(http.HandlerFunc(h.inspect)))
+	mux.Handle("PUT /v1/me/likes/{targetID}", h.business(h.like))
+	mux.Handle("DELETE /v1/me/likes/{targetID}", h.business(h.withdraw))
+	mux.Handle("PUT /v1/me/blocks/{targetID}", h.business(h.block))
+	mux.Handle("GET /v1/profiles/{userID}", h.business(h.getProfile))
+	mux.Handle("PUT /v1/profiles/{userID}", h.business(h.updateProfile))
+	mux.Handle("GET /v1/me/pairs/{targetID}", h.business(h.inspect))
 	return withRequestID(requestLogger(mux, logger))
 }
 

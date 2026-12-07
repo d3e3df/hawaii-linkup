@@ -73,6 +73,14 @@ func classifyError(err error) (status int, code, message string) {
 
 func classifyInfrastructureError(err error) (status int, code, message string) {
 	switch {
+	case errors.Is(err, domainerrors.ErrOverloaded):
+		return http.StatusServiceUnavailable, "overloaded", "Очередь запросов заполнена"
+	case errors.Is(err, domainerrors.ErrDraining):
+		return http.StatusServiceUnavailable, "draining", "Сервер завершает работу"
+	case errors.Is(err, domainerrors.ErrNotReady):
+		return http.StatusServiceUnavailable, "database_not_ready", "База данных ещё не готова"
+	case errors.Is(err, domainerrors.ErrDatabaseUnavailable):
+		return http.StatusServiceUnavailable, "database_unavailable", "База данных недоступна"
 	case errors.Is(err, errRequestDeadline):
 		return http.StatusGatewayTimeout, "request_timeout", "Превышен бюджет запроса"
 	case errors.Is(err, context.Canceled):
