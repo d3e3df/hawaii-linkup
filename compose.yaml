@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:16.10-alpine
     environment:
       POSTGRES_DB: linkup
       POSTGRES_USER: linkup
@@ -14,6 +14,68 @@ services:
       retries: 30
     volumes:
       - linkup-postgres:/var/lib/postgresql/data
+
+  backend:
+    image: "${COMPOSE_PROJECT_NAME:-linkup}-backend:lr56"
+    build:
+      context: .
+      target: backend
+    environment:
+      LINKUP_ADDR: "0.0.0.0:8080"
+      PROFILE_BASE_URL: http://profileapi:8081
+      DATABASE_URL: "${LINKUP_DATABASE_URL:-postgres://linkup:linkup@postgres:5432/linkup?sslmode=disable}"
+      LINKUP_RANKING_ADDR: ranking:9090
+      LINKUP_DB_MAX_CONNS: "${LINKUP_DB_MAX_CONNS:-10}"
+      LINKUP_MAX_ACTIVE: "${LINKUP_MAX_ACTIVE:-4}"
+      LINKUP_MAX_QUEUED: "${LINKUP_MAX_QUEUED:-8}"
+      LINKUP_FEATURE_WORKERS: "${LINKUP_FEATURE_WORKERS:-2}"
+      LINKUP_REQUEST_TIMEOUT: "${LINKUP_REQUEST_TIMEOUT:-2s}"
+      LINKUP_RANKING_TIMEOUT: "${LINKUP_RANKING_TIMEOUT:-500ms}"
+      LINKUP_COMMAND_TIMEOUT: "${LINKUP_COMMAND_TIMEOUT:-300ms}"
+      LINKUP_WRITE_TIMEOUT: "${LINKUP_WRITE_TIMEOUT:-3s}"
+      LINKUP_SHUTDOWN_TIMEOUT: "${LINKUP_SHUTDOWN_TIMEOUT:-5s}"
+      LINKUP_DB_PROBE_INTERVAL: "${LINKUP_DB_PROBE_INTERVAL:-200ms}"
+      LINKUP_DB_PROBE_TIMEOUT: "${LINKUP_DB_PROBE_TIMEOUT:-200ms}"
+      LINKUP_DB_PROBE_TTL: "${LINKUP_DB_PROBE_TTL:-1s}"
+      LINKUP_DB_READY_SUCCESSES: "${LINKUP_DB_READY_SUCCESSES:-2}"
+      LINKUP_LOG_LEVEL: "${LINKUP_LOG_LEVEL:-info}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      profileapi:
+        condition: service_started
+      ranking:
+        condition: service_started
+    ports:
+      - "127.0.0.1:${LINKUP_HTTP_PORT:-8080}:8080"
+    stop_grace_period: "${LINKUP_DRAIN_TIMEOUT:-15s}"
+
+  migrate:
+    image: "${COMPOSE_PROJECT_NAME:-linkup}-backend:lr56"
+    profiles: [tools]
+    entrypoint: ["/usr/local/bin/migrate"]
+    environment:
+      DATABASE_URL: "${LINKUP_DATABASE_URL:-postgres://linkup:linkup@postgres:5432/linkup?sslmode=disable}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  profileapi:
+    image: "${COMPOSE_PROJECT_NAME:-linkup}-backend:lr56"
+    entrypoint: ["/usr/local/bin/profileapi"]
+    environment:
+      PROFILE_ADDR: "0.0.0.0:8081"
+    ports:
+      - "127.0.0.1:${LINKUP_PROFILE_PORT:-8081}:8081"
+
+  ranking:
+    image: "${COMPOSE_PROJECT_NAME:-linkup}-ranking:lr56"
+    build:
+      context: .
+      target: ranking
+    environment:
+      RANKING_LISTEN_ADDR: "0.0.0.0:9090"
+    stop_grace_period: 5s
 
 volumes:
   linkup-postgres:

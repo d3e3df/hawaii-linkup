@@ -1,0 +1,8 @@
+.git
+.github
+.vscode
+artifacts
+*.out
+*.zip
+.env
+.env.*

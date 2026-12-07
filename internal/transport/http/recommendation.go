@@ -51,11 +51,15 @@ func (h *Handler) recommend(w http.ResponseWriter, r *http.Request) {
 		h.writeErrorCode(w, http.StatusBadRequest, "invalid_query", "Некорректные limit или offset")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), h.requestBudget)
-	defer cancel()
+	ctx := r.Context()
+	if h.runtime.Acquire == nil && h.requestBudget > 0 {
+		bounded, cancel := context.WithTimeout(ctx, h.requestBudget)
+		defer cancel()
+		ctx = bounded
+	}
 	page, err := h.recommendations.Page(ctx, actorID(ctx), feed.Query{Interest: interest, Limit: limit, Offset: offset})
 	if err != nil {
-		h.writeError(w, r, recommendationError(ctx, err))
+		h.writeError(w, r, requestError(ctx, err))
 		return
 	}
 	h.logRecommendation(ctx, page)
@@ -75,7 +79,7 @@ func (h *Handler) recommend(w http.ResponseWriter, r *http.Request) {
 
 var errRequestDeadline = errors.New("request budget exhausted")
 
-func recommendationError(ctx context.Context, err error) error {
+func requestError(ctx context.Context, err error) error {
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return errors.Join(errRequestDeadline, err)
 	}

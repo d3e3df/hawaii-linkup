@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -16,7 +17,7 @@ type Config struct {
 func NewPool(ctx context.Context, config Config) (*pgxpool.Pool, error) {
 	poolConfig, err := pgxpool.ParseConfig(config.DatabaseURL)
 	if err != nil {
-		return nil, fmt.Errorf("postgres: parse config: %w", err)
+		return nil, errors.New("postgres: invalid DATABASE_URL")
 	}
 	if config.MaxConns <= 0 {
 		return nil, errors.New("postgres: max connections must be positive")
@@ -28,7 +29,18 @@ func NewPool(ctx context.Context, config Config) (*pgxpool.Pool, error) {
 	}
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
-		return nil, fmt.Errorf("postgres: ping: %w", err)
+		return nil, startupPingError(ctx, err)
 	}
 	return pool, nil
+}
+
+func startupPingError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return fmt.Errorf("postgres: startup ping: %w", ctx.Err())
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		return fmt.Errorf("postgres: startup ping failed (SQLSTATE %s)", pgErr.Code)
+	}
+	return errors.New("postgres: startup ping failed (database connection unavailable)")
 }

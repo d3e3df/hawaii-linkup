@@ -31,6 +31,13 @@ type Config struct {
 	RankingTimeout               time.Duration
 	RequestTimeout               time.Duration
 	FeatureWorkers               int
+	MaxActive                    int
+	MaxQueued                    int
+	ProbeInterval                time.Duration
+	ProbeTimeout                 time.Duration
+	ProbeTTL                     time.Duration
+	ReadySuccesses               int
+	Debug                        bool
 }
 
 func Default() Config {
@@ -55,10 +62,19 @@ func Default() Config {
 		RankingTimeout:               500 * time.Millisecond,
 		RequestTimeout:               2 * time.Second,
 		FeatureWorkers:               2,
+		MaxActive:                    4,
+		MaxQueued:                    8,
+		ProbeInterval:                200 * time.Millisecond,
+		ProbeTimeout:                 200 * time.Millisecond,
+		ProbeTTL:                     time.Second,
+		ReadySuccesses:               2,
 	}
 }
 
 func Load() (Config, error) {
+	if raw, present := os.LookupEnv("DATABASE_URL"); present && raw == "" {
+		return Config{}, errors.New("DATABASE_URL is empty")
+	}
 	return load(os.Getenv)
 }
 
@@ -68,8 +84,15 @@ func load(getenv func(string) string) (Config, error) {
 	config.ProfileBaseURL = valueOrDefault(getenv("PROFILE_BASE_URL"), config.ProfileBaseURL)
 	config.DatabaseURL = valueOrDefault(getenv("DATABASE_URL"), config.DatabaseURL)
 	config.RankingAddress = valueOrDefault(getenv("LINKUP_RANKING_ADDR"), config.RankingAddress)
-	if err := applyIntRange(getenv("LINKUP_FEATURE_WORKERS"), "LINKUP_FEATURE_WORKERS", 1, 100, &config.FeatureWorkers); err != nil {
+	if err := config.loadLimits(getenv); err != nil {
 		return Config{}, err
+	}
+	switch getenv("LINKUP_LOG_LEVEL") {
+	case "debug":
+		config.Debug = true
+	case "info", "":
+	default:
+		return Config{}, errors.New("LINKUP_LOG_LEVEL must be info or debug")
 	}
 
 	durations := []struct {
@@ -88,6 +111,9 @@ func load(getenv func(string) string) (Config, error) {
 		{"LINKUP_SHUTDOWN_TIMEOUT", &config.ShutdownTimeout},
 		{"LINKUP_RANKING_TIMEOUT", &config.RankingTimeout},
 		{"LINKUP_REQUEST_TIMEOUT", &config.RequestTimeout},
+		{"LINKUP_DB_PROBE_INTERVAL", &config.ProbeInterval},
+		{"LINKUP_DB_PROBE_TIMEOUT", &config.ProbeTimeout},
+		{"LINKUP_DB_PROBE_TTL", &config.ProbeTTL},
 	}
 	for _, setting := range durations {
 		if err := applyDuration(getenv(setting.name), setting.name, setting.target); err != nil {
@@ -115,6 +141,26 @@ func load(getenv func(string) string) (Config, error) {
 		return Config{}, err
 	}
 	return config, nil
+}
+
+func (c *Config) loadLimits(getenv func(string) string) error {
+	limits := []struct {
+		name    string
+		minimum int
+		maximum int
+		target  *int
+	}{
+		{"LINKUP_FEATURE_WORKERS", 1, 100, &c.FeatureWorkers},
+		{"LINKUP_MAX_ACTIVE", 1, 1024, &c.MaxActive},
+		{"LINKUP_MAX_QUEUED", 0, 1024, &c.MaxQueued},
+		{"LINKUP_DB_READY_SUCCESSES", 1, 20, &c.ReadySuccesses},
+	}
+	for _, limit := range limits {
+		if err := applyIntRange(getenv(limit.name), limit.name, limit.minimum, limit.maximum, limit.target); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func applyIntRange(raw, name string, minimum, maximum int, target *int) error {
@@ -158,8 +204,8 @@ func (c Config) Validate() error {
 		return fmt.Errorf("LINKUP_ADDR must be host:port: %w", err)
 	}
 	parsed, err := url.Parse(c.ProfileBaseURL)
-	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return fmt.Errorf("PROFILE_BASE_URL must be an absolute http(s) URL, got %q", c.ProfileBaseURL)
+	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil {
+		return errors.New("PROFILE_BASE_URL must be an absolute http(s) URL without credentials")
 	}
 	if err := validateDatabaseURL(c.DatabaseURL); err != nil {
 		return err
@@ -180,6 +226,9 @@ func (c Config) Validate() error {
 		{"LINKUP_SHUTDOWN_TIMEOUT", c.ShutdownTimeout},
 		{"LINKUP_RANKING_TIMEOUT", c.RankingTimeout},
 		{"LINKUP_REQUEST_TIMEOUT", c.RequestTimeout},
+		{"LINKUP_DB_PROBE_INTERVAL", c.ProbeInterval},
+		{"LINKUP_DB_PROBE_TIMEOUT", c.ProbeTimeout},
+		{"LINKUP_DB_PROBE_TTL", c.ProbeTTL},
 	}
 	for _, duration := range durations {
 		if duration.value <= 0 {
@@ -189,7 +238,23 @@ func (c Config) Validate() error {
 	if c.ProfileMaxResponseBytes <= 0 || c.MaxHeaderBytes <= 0 || c.DatabaseMaxConns <= 0 {
 		return errors.New("response, header and database limits must be positive")
 	}
+	if err := c.validateRuntime(); err != nil {
+		return err
+	}
 	return c.validateRanking()
+}
+
+func (c Config) validateRuntime() error {
+	if c.MaxActive < 1 || c.MaxActive > 1024 || c.MaxQueued < 0 || c.MaxQueued > 1024 {
+		return errors.New("LINKUP_MAX_ACTIVE must be 1..1024 and LINKUP_MAX_QUEUED must be 0..1024")
+	}
+	if c.ReadySuccesses < 1 || c.ReadySuccesses > 20 {
+		return errors.New("LINKUP_DB_READY_SUCCESSES must be between 1 and 20")
+	}
+	if c.ProbeTTL <= c.ProbeInterval || c.ProbeTTL-c.ProbeInterval <= c.ProbeTimeout {
+		return errors.New("LINKUP_DB_PROBE_TTL must exceed the probe interval plus timeout")
+	}
+	return nil
 }
 
 func (c Config) validateRanking() error {
@@ -213,7 +278,7 @@ func (c Config) validateRanking() error {
 func validateDatabaseURL(raw string) error {
 	parsed, err := url.Parse(raw)
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "postgres" && parsed.Scheme != "postgresql") {
-		return fmt.Errorf("DATABASE_URL must be an absolute postgres URL, got %q", raw)
+		return errors.New("DATABASE_URL must be an absolute postgres URL")
 	}
 	return nil
 }

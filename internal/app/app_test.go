@@ -29,7 +29,7 @@ func startTestServer(t *testing.T, handler http.Handler, grace time.Duration) (c
 	ctx, cancel := context.WithCancel(context.Background())
 	result := make(chan error, 1)
 	go func() {
-		result <- serve(ctx, server, listener, grace, testLogger())
+		result <- serve(ctx, server, listener, grace, testLogger(), shutdownHooks{})
 	}()
 	t.Cleanup(func() {
 		cancel()
