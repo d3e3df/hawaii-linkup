@@ -35,8 +35,9 @@ func TestMigrateIsVersionedAndRepeatable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if users != 8 || applied != len(migrationNames) {
-		t.Fatalf("users=%d migrations=%d, want 8 and %d", users, applied, len(migrationNames))
+	const fixtureUsers = 16
+	if users != fixtureUsers || applied != len(migrationNames) {
+		t.Fatalf("users=%d migrations=%d, want %d and %d", users, applied, fixtureUsers, len(migrationNames))
 	}
 }
 

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"hawaii-linkup/internal/profileapi"
-	"hawaii-linkup/internal/repository/memory"
 )
 
 func main() {
@@ -24,7 +23,7 @@ func run() error {
 	if err != nil || slowDelay <= 0 {
 		return errors.New("PROFILE_SLOW_DELAY must be a positive duration")
 	}
-	profiles, err := memory.NewDemoStore().ListUsers()
+	profiles, err := profileapi.DemoProfiles()
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+package linkup.ranking.v1;
+
+option go_package = "hawaii-linkup/api/ranking/v1;rankingv1";
+
+service Ranking {
+  rpc Rank(RankRequest) returns (RankResponse);
+}
+
+message CitySignal {
+  uint32 activity = 1;
+}
+
+message Candidate {
+  string id = 1;
+  uint32 shared_interests = 2;
+  bool same_city = 3;
+  CitySignal city_signal = 4;
+}
+
+message RankRequest {
+  repeated Candidate candidates = 1;
+}
+
+message RankResponse {
+  repeated string ids = 1;
+}

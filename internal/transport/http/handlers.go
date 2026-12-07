@@ -35,14 +35,18 @@ type PairStorage interface {
 	LoadPairContext(ctx context.Context, key domain.PairKey) (domain.Pair, error)
 }
 
+type Option func(*Handler)
+
 type Handler struct {
-	discovery      DiscoveryService
-	reactions      ReactionService
-	blocks         BlockService
-	profiles       ProfileService
-	pairs          PairStorage
-	commandTimeout time.Duration
-	logger         *slog.Logger
+	recommendations RecommendationService
+	requestBudget   time.Duration
+	discovery       DiscoveryService
+	reactions       ReactionService
+	blocks          BlockService
+	profiles        ProfileService
+	pairs           PairStorage
+	commandTimeout  time.Duration
+	logger          *slog.Logger
 }
 
 func NewHandler(
@@ -53,6 +57,7 @@ func NewHandler(
 	pairs PairStorage,
 	commandTimeout time.Duration,
 	logger *slog.Logger,
+	options ...Option,
 ) http.Handler {
 	if logger == nil {
 		logger = slog.Default()
@@ -66,9 +71,15 @@ func NewHandler(
 		commandTimeout: commandTimeout,
 		logger:         logger,
 	}
+	for _, option := range options {
+		option(h)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", h.health)
 	mux.Handle("GET /v1/me/discovery", h.withIdentity(http.HandlerFunc(h.discover)))
+	if h.recommendations != nil {
+		mux.Handle("GET /v1/me/recommendations", h.withIdentity(http.HandlerFunc(h.recommend)))
+	}
 	mux.Handle("PUT /v1/me/likes/{targetID}", h.withIdentity(http.HandlerFunc(h.like)))
 	mux.Handle("DELETE /v1/me/likes/{targetID}", h.withIdentity(http.HandlerFunc(h.withdraw)))
 	mux.Handle("PUT /v1/me/blocks/{targetID}", h.withIdentity(http.HandlerFunc(h.block)))

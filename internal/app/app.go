@@ -11,11 +11,13 @@ import (
 
 	"hawaii-linkup/internal/adapter/profilehttp"
 	"hawaii-linkup/internal/config"
+	"hawaii-linkup/internal/ranking"
 	"hawaii-linkup/internal/repository/postgres"
 	"hawaii-linkup/internal/service/block"
 	"hawaii-linkup/internal/service/feed"
 	"hawaii-linkup/internal/service/profile"
 	"hawaii-linkup/internal/service/reaction"
+	"hawaii-linkup/internal/service/recommendation"
 	httpapi "hawaii-linkup/internal/transport/http"
 )
 
@@ -27,7 +29,7 @@ type Storage interface {
 	httpapi.PairStorage
 }
 
-func NewServer(settings config.Config, logger *slog.Logger, store Storage) (*http.Server, error) {
+func NewServer(settings config.Config, logger *slog.Logger, store Storage, options ...httpapi.Option) (*http.Server, error) {
 	if err := settings.Validate(); err != nil {
 		return nil, err
 	}
@@ -49,6 +51,7 @@ func NewServer(settings config.Config, logger *slog.Logger, store Storage) (*htt
 		store,
 		settings.CommandTimeout,
 		logger,
+		options...,
 	)
 	return &http.Server{
 		Addr:              settings.AppAddress,
@@ -75,7 +78,13 @@ func Run(ctx context.Context, settings config.Config, logger *slog.Logger) error
 	}
 	defer pool.Close()
 	store := postgres.NewStore(pool)
-	server, err := NewServer(settings, logger, store)
+	ranker, err := ranking.NewClient(settings.RankingAddress)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = ranker.Close() }()
+	recommendations := recommendation.NewService(store, ranker, settings.FeatureWorkers, settings.RankingTimeout)
+	server, err := NewServer(settings, logger, store, httpapi.WithRecommendations(recommendations, settings.RequestTimeout))
 	if err != nil {
 		return err
 	}

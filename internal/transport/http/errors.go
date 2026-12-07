@@ -13,6 +13,7 @@ import (
 	"hawaii-linkup/internal/service/feed"
 	"hawaii-linkup/internal/service/profile"
 	"hawaii-linkup/internal/service/reaction"
+	"hawaii-linkup/internal/service/recommendation"
 )
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
@@ -49,7 +50,7 @@ func classifyError(err error) (status int, code, message string) {
 		}
 	case errors.Is(err, block.ErrSelfBlock):
 		return http.StatusConflict, "self_block", "Нельзя заблокировать самого себя"
-	case errors.Is(err, block.ErrInactive):
+	case errors.Is(err, block.ErrInactive), errors.Is(err, recommendation.ErrInactiveActor):
 		return http.StatusConflict, "inactive_profile", "Профиль неактивен"
 	case errors.Is(err, block.ErrInvalidRequest), errors.Is(err, profile.ErrInvalidRequest):
 		return http.StatusBadRequest, "invalid_request", "Некорректный запрос"
@@ -72,7 +73,11 @@ func classifyError(err error) (status int, code, message string) {
 
 func classifyInfrastructureError(err error) (status int, code, message string) {
 	switch {
-	case errors.Is(err, profilehttp.ErrTimeout), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, errRequestDeadline):
+		return http.StatusGatewayTimeout, "request_timeout", "Превышен бюджет запроса"
+	case errors.Is(err, context.Canceled):
+		return http.StatusRequestTimeout, "request_canceled", "Запрос отменён"
+	case errors.Is(err, profilehttp.ErrTimeout):
 		return http.StatusGatewayTimeout, "profile_timeout", "Profile API не ответил вовремя"
 	case errors.Is(err, profilehttp.ErrResponseTooLarge):
 		return http.StatusBadGateway, "profile_response_too_large", "Ответ Profile API слишком большой"
@@ -82,6 +87,8 @@ func classifyInfrastructureError(err error) (status int, code, message string) {
 		return http.StatusBadGateway, "profile_unavailable", "Profile API недоступен"
 	case errors.Is(err, domainerrors.ErrDatabaseTimeout):
 		return http.StatusServiceUnavailable, "database_timeout", "Превышен бюджет операции с базой данных"
+	case errors.Is(err, context.DeadlineExceeded):
+		return http.StatusGatewayTimeout, "request_timeout", "Превышен бюджет запроса"
 	case errors.Is(err, domainerrors.ErrTransactionRetryable):
 		return http.StatusServiceUnavailable, "transaction_retryable", "Операцию можно повторить позже"
 	case errors.Is(err, domainerrors.ErrCommitUnconfirmed):
