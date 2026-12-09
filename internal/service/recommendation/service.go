@@ -149,20 +149,25 @@ func prepareFeatures(
 	interests := interestSet(actor.Interests)
 	actorCity := strings.TrimSpace(actor.City)
 	workers = min(max(workers, 1), len(users))
-	group, workerCtx := errgroup.WithContext(ctx)
 	var active, peak atomic.Int32
-	for worker := range workers {
-		group.Go(func() error {
-			for index := worker; index < len(users); index += workers {
-				if err := workerCtx.Err(); err != nil {
-					return err
-				}
-				recordPeak(&peak, active.Add(1))
-				features[index] = userFeature(users[index], interests, actorCity, activity)
-				active.Add(-1)
+	prepare := func(workCtx context.Context, start, stride int) error {
+		for index := start; index < len(users); index += stride {
+			if err := workCtx.Err(); err != nil {
+				return err
 			}
-			return nil
-		})
+			recordPeak(&peak, active.Add(1))
+			features[index] = userFeature(users[index], interests, actorCity, activity)
+			active.Add(-1)
+		}
+		return nil
+	}
+	if workers <= 1 {
+		err := prepare(ctx, 0, 1)
+		return features, peak.Load(), err
+	}
+	group, workerCtx := errgroup.WithContext(ctx)
+	for worker := range workers {
+		group.Go(func() error { return prepare(workerCtx, worker, workers) })
 	}
 	err := group.Wait()
 	return features, peak.Load(), err
