@@ -41,6 +41,28 @@ type stack struct {
 }
 
 func TestLinkUpMVP(t *testing.T) {
+	s := startDatabase(t)
+	// Later phases rely on the state created by earlier phases.
+	phase := func(name string, f func(*testing.T)) {
+		if !t.Run(name, f) {
+			t.FailNow()
+		}
+	}
+	phase("startup", s.checkStartup)
+	s.startServices(t)
+	phase("migrations", s.checkMigrations)
+	phase("ranking", s.checkRanking)
+	var target string
+	phase("match", func(t *testing.T) { target = s.createMatch(t) })
+	phase("recovery", func(t *testing.T) { s.checkRecovery(t, target) })
+	phase("block", func(t *testing.T) { s.checkBlock(t, target) })
+	phase("withdraw", s.checkWithdraw)
+	phase("profiles", s.checkProfiles)
+	phase("integration", s.checkIntegration)
+}
+
+func startDatabase(t *testing.T) *stack {
+	t.Helper()
 	t.Chdir("..")
 	s := &stack{project: "linkup-e2e-" + strings.ToLower(rand.Text()), client: http.Client{Timeout: 3 * time.Second}}
 	for _, v := range os.Environ() {
@@ -66,28 +88,17 @@ func TestLinkUpMVP(t *testing.T) {
 		t.Fatalf("compose build: %v: %s", err, safeOutput(out))
 	}
 	s.compose(t, "up", "-d", "--wait", "--wait-timeout", "35", "postgres")
-	// Later phases rely on the state created by earlier phases.
-	phase := func(name string, f func(*testing.T)) {
-		if !t.Run(name, f) {
-			t.FailNow()
-		}
-	}
-	phase("startup", s.checkStartup)
+	return s
+}
+
+func (s *stack) startServices(t *testing.T) {
+	t.Helper()
 	s.compose(t, "run", "--rm", "migrate")
 	s.compose(t, "up", "-d", "backend")
 	s.backend = s.url(t, "backend", "8080")
 	s.profile = s.url(t, "profileapi", "8081")
 	s.wait(t, s.backend+"/readyz", "", 200, "")
 	s.wait(t, s.profile+"/healthz", "", 200, "")
-	phase("migrations", s.checkMigrations)
-	phase("ranking", s.checkRanking)
-	var target string
-	phase("match", func(t *testing.T) { target = s.createMatch(t) })
-	phase("recovery", func(t *testing.T) { s.checkRecovery(t, target) })
-	phase("block", func(t *testing.T) { s.checkBlock(t, target) })
-	phase("withdraw", s.checkWithdraw)
-	phase("profiles", s.checkProfiles)
-	phase("integration", s.checkIntegration)
 }
 
 func safeOutput(out string) string {
