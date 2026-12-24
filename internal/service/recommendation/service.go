@@ -18,8 +18,8 @@ import (
 var ErrInactiveActor = errors.New("inactive recommendation actor")
 
 type Catalog interface {
-	RecommendationWindow(ctx context.Context, actorID, interest string, maxCandidates int) (domain.User, []domain.User, error)
-	CityActivity(ctx context.Context, cities []string) (map[string]uint32, error)
+	RecommendationWindow(ctx context.Context, actorID, interest string, maxCandidates int) (domain.RecommendationProfile, []domain.RecommendationProfile, error)
+	CityActivity(ctx context.Context, cityKeys []string) (map[string]uint32, error)
 }
 
 type Ranker interface {
@@ -76,7 +76,7 @@ func (s *Service) Page(ctx context.Context, actorID string, query feed.Query) (P
 		return Page{Cards: []Card{}, Mode: Empty}, nil
 	}
 
-	activity, activityErr := s.catalog.CityActivity(ctx, uniqueCities(users))
+	activity, activityErr := s.catalog.CityActivity(ctx, uniqueCityKeys(users))
 	if err := ctx.Err(); err != nil {
 		return Page{}, err
 	}
@@ -111,7 +111,7 @@ func (s *Service) order(ctx context.Context, features []ranking.Feature) ([]stri
 	return ids, Remote, nil
 }
 
-func sliceCards(users []domain.User, features []ranking.Feature, ids []string, query feed.Query) []Card {
+func sliceCards(users []domain.RecommendationProfile, features []ranking.Feature, ids []string, query feed.Query) []Card {
 	start := min(query.Offset, len(ids))
 	end := start + min(query.Limit, len(ids)-start)
 	indexByID := make(map[string]int, len(users))
@@ -121,33 +121,32 @@ func sliceCards(users []domain.User, features []ranking.Feature, ids []string, q
 	cards := make([]Card, 0, end-start)
 	for _, id := range ids[start:end] {
 		index := indexByID[id]
-		cards = append(cards, Card{User: users[index], Feature: features[index]})
+		cards = append(cards, Card{User: users[index].User, Feature: features[index]})
 	}
 	return cards
 }
 
-func uniqueCities(users []domain.User) []string {
-	cities := make([]string, 0, len(users))
+func uniqueCityKeys(users []domain.RecommendationProfile) []string {
+	keys := make([]string, 0, len(users))
 	seen := make(map[string]bool, len(users))
 	for _, user := range users {
-		if !seen[user.City] {
-			seen[user.City] = true
-			cities = append(cities, user.City)
+		if user.CityKey != "" && !seen[user.CityKey] {
+			seen[user.CityKey] = true
+			keys = append(keys, user.CityKey)
 		}
 	}
-	return cities
+	return keys
 }
 
 func prepareFeatures(
 	ctx context.Context,
-	actor domain.User,
-	users []domain.User,
+	actor domain.RecommendationProfile,
+	users []domain.RecommendationProfile,
 	activity map[string]uint32,
 	workers int,
 ) ([]ranking.Feature, int32, error) {
 	features := make([]ranking.Feature, len(users))
 	interests := interestSet(actor.Interests)
-	actorCity := strings.TrimSpace(actor.City)
 	workers = min(max(workers, 1), len(users))
 	var active, peak atomic.Int32
 	prepare := func(workCtx context.Context, start, stride int) error {
@@ -156,7 +155,7 @@ func prepareFeatures(
 				return err
 			}
 			recordPeak(&peak, active.Add(1))
-			features[index] = userFeature(users[index], interests, actorCity, activity)
+			features[index] = userFeature(users[index], interests, actor.CityKey, activity)
 			active.Add(-1)
 		}
 		return nil
@@ -189,14 +188,14 @@ func interestSet(interests []string) map[string]bool {
 	return set
 }
 
-func userFeature(user domain.User, interests map[string]bool, actorCity string, activity map[string]uint32) ranking.Feature {
-	feature := ranking.Feature{ID: user.ID, SameCity: strings.EqualFold(actorCity, strings.TrimSpace(user.City))}
+func userFeature(user domain.RecommendationProfile, interests map[string]bool, actorCityKey string, activity map[string]uint32) ranking.Feature {
+	feature := ranking.Feature{ID: user.ID, SameCity: actorCityKey == user.CityKey}
 	for interest := range interestSet(user.Interests) {
 		if interests[interest] {
 			feature.SharedInterests++
 		}
 	}
-	if value, ok := activity[user.City]; ok {
+	if value, ok := activity[user.CityKey]; ok {
 		feature.CityActivity = &value
 	}
 	return feature

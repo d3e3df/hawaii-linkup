@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,12 +18,12 @@ import (
 )
 
 type measurementCatalog struct {
-	actor  domain.User
-	users  []domain.User
+	actor  domain.RecommendationProfile
+	users  []domain.RecommendationProfile
 	cities map[string]uint32
 }
 
-func (c measurementCatalog) RecommendationWindow(context.Context, string, string, int) (domain.User, []domain.User, error) {
+func (c measurementCatalog) RecommendationWindow(context.Context, string, string, int) (domain.RecommendationProfile, []domain.RecommendationProfile, error) {
 	return c.actor, c.users, nil
 }
 
@@ -84,20 +85,24 @@ func loadCatalog() measurementCatalog {
 	for i := range interests {
 		interests[i] = fmt.Sprintf("interest-%02d", i)
 	}
-	actor := domain.User{ID: "u200", Active: true, City: "Казань", Interests: interests}
+	actor := domain.RecommendationProfile{
+		User:    domain.User{ID: "u200", Active: true, City: "Казань", Interests: interests},
+		CityKey: "казань",
+	}
 	cities := []string{"Казань", "Москва", "Пермь"}
-	users := make([]domain.User, 100)
+	users := make([]domain.RecommendationProfile, 100)
 	for i := range users {
 		tags := slices.Clone(interests)
 		for j := range i % 5 {
 			tags[j] = fmt.Sprintf("other-%02d", j)
 		}
-		users[i] = domain.User{
-			ID: fmt.Sprintf("u%d", 201+i), City: cities[(i+1)%3],
-			Interests: tags, Active: true,
+		city := cities[(i+1)%len(cities)]
+		users[i] = domain.RecommendationProfile{
+			User:    domain.User{ID: fmt.Sprintf("u%d", 201+i), City: city, Interests: tags, Active: true},
+			CityKey: strings.ToLower(city),
 		}
 	}
-	return measurementCatalog{actor: actor, users: users, cities: map[string]uint32{"Казань": 18, "Москва": 25}}
+	return measurementCatalog{actor: actor, users: users, cities: map[string]uint32{"казань": 18, "москва": 25}}
 }
 
 type pageSample struct {

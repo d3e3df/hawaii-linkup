@@ -10,6 +10,11 @@ type User struct {
 	Version   int
 }
 
+type RecommendationProfile struct {
+	User
+	CityKey string
+}
+
 type ProfileUpdate struct {
 	Name      string
 	Age       int
