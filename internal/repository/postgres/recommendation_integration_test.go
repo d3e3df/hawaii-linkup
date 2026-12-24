@@ -61,3 +61,45 @@ func TestRecommendationSQLWindowExcludesBeforeRPC(t *testing.T) {
 		t.Fatalf("RPC after block and like = %v", rpc.ids)
 	}
 }
+
+func TestRecommendationUsesCityKeyForActivity(t *testing.T) {
+	pool := newIntegrationPool(t)
+	ctx := t.Context()
+	if err := Migrate(ctx, pool, migrations.FS, fixtures.FS, true); err != nil {
+		t.Fatal(err)
+	}
+	const paddedCity = "\tМОСКВА\u00a0"
+	if _, err := pool.Exec(ctx, `
+		UPDATE users
+		SET city = CASE id WHEN 'u10' THEN 'Москва' WHEN 'u11' THEN 'москва' ELSE $1 END
+		WHERE id IN ('u10', 'u11', 'u12')`, paddedCity); err != nil {
+		t.Fatal(err)
+	}
+
+	store := NewStore(pool)
+	service := recommendation.NewService(store, new(recordedRanking), 2, time.Second)
+	page, err := service.Page(ctx, "u10", feed.Query{Interest: "mvp", Limit: 3})
+	if err != nil || page.PartialErr != nil || len(page.Cards) != 3 {
+		t.Fatalf("Page = %+v, %v", page, err)
+	}
+	wantCities := map[string]string{"u11": "москва", "u12": paddedCity, "u13": "Казань"}
+	for _, card := range page.Cards {
+		wantActivity := uint32(25)
+		wantSameCity := card.User.ID != "u13"
+		if !wantSameCity {
+			wantActivity = 18
+		}
+		if card.User.City != wantCities[card.User.ID] || card.Feature.SameCity != wantSameCity ||
+			card.Feature.CityActivity == nil || *card.Feature.CityActivity != wantActivity {
+			t.Errorf("unexpected city feature: %+v", card)
+		}
+	}
+
+	if _, err := pool.Exec(ctx, `INSERT INTO ranking_city_activity (city, activity) VALUES (' москва ', 30)`); err != nil {
+		t.Fatal(err)
+	}
+	activity, err := store.CityActivity(ctx, []string{"москва", "казань"})
+	if err != nil || len(activity) != 1 || activity["казань"] != 18 {
+		t.Fatalf("CityActivity = %v, %v", activity, err)
+	}
+}

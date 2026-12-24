@@ -18,7 +18,6 @@ type Feature struct {
 	CityActivity    *uint32
 }
 
-// Order returns a new slice and leaves the caller's features unchanged.
 func Order(features []Feature) []string {
 	scored := slices.Clone(features)
 	slices.SortFunc(scored, compare)

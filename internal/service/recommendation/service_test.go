@@ -3,7 +3,6 @@ package recommendation
 import (
 	"context"
 	"errors"
-	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -14,15 +13,15 @@ import (
 )
 
 type stubCatalog struct {
-	actor     domain.User
-	users     []domain.User
+	actor     domain.RecommendationProfile
+	users     []domain.RecommendationProfile
 	batch     map[string]uint32
 	batchErr  error
 	windowErr error
 	asked     []string
 }
 
-func (s *stubCatalog) RecommendationWindow(context.Context, string, string, int) (domain.User, []domain.User, error) {
+func (s *stubCatalog) RecommendationWindow(context.Context, string, string, int) (domain.RecommendationProfile, []domain.RecommendationProfile, error) {
 	return s.actor, s.users, s.windowErr
 }
 
@@ -39,13 +38,16 @@ func (f rankFunc) Rank(ctx context.Context, features []ranking.Feature) ([]strin
 
 func sampleCatalog() *stubCatalog {
 	return &stubCatalog{
-		actor: domain.User{ID: "u10", Active: true, City: "A", Interests: []string{"rock", "go", " ROCK "}},
-		users: []domain.User{
-			{ID: "u11", City: "B", Interests: []string{"rock", "Rock"}},
-			{ID: "u12", City: "B"},
-			{ID: "u13", City: "A", Interests: []string{"go", "rock"}},
+		actor: domain.RecommendationProfile{
+			User:    domain.User{ID: "u10", Active: true, City: "A", Interests: []string{"rock", "go", " ROCK "}},
+			CityKey: "a",
 		},
-		batch: map[string]uint32{"B": 4},
+		users: []domain.RecommendationProfile{
+			{User: domain.User{ID: "u11", City: "B", Interests: []string{"rock", "Rock"}}, CityKey: "b"},
+			{User: domain.User{ID: "u12", City: " b "}, CityKey: "b"},
+			{User: domain.User{ID: "u13", City: " a ", Interests: []string{"go", "rock"}}, CityKey: "a"},
+		},
+		batch: map[string]uint32{"b": 4},
 	}
 }
 
@@ -55,7 +57,7 @@ func TestRankBeforePaginationSharesCityLookup(t *testing.T) {
 		if ctx.Err() != nil {
 			t.Fatalf("RPC received canceled worker context: %v", ctx.Err())
 		}
-		if len(features) != 3 || features[0].SharedInterests != 1 || features[2].SharedInterests != 2 {
+		if len(features) != 3 || features[0].SharedInterests != 1 || features[2].SharedInterests != 2 || !features[2].SameCity {
 			t.Fatalf("unexpected features: %+v", features)
 		}
 		return []string{"u13", "u11", "u12"}, nil
@@ -66,7 +68,7 @@ func TestRankBeforePaginationSharesCityLookup(t *testing.T) {
 			checkRankedPage(t, service, offset, expected)
 		}
 	}
-	if !reflect.DeepEqual(catalog.asked, []string{"B", "A"}) {
+	if !slices.Equal(catalog.asked, []string{"b", "a"}) {
 		t.Fatalf("batch keys = %v", catalog.asked)
 	}
 }
@@ -94,7 +96,7 @@ func TestMalformedAndFailedRPCUseFallback(t *testing.T) {
 				return ids, nil
 			})
 			catalog := sampleCatalog()
-			catalog.batch["A"] = 20
+			catalog.batch["a"] = 20
 			page, err := NewService(catalog, ranker, 1, time.Second).Page(t.Context(), "u10", feed.Query{Limit: 3})
 			if err != nil || page.Mode != Fallback || page.RankErr == nil {
 				t.Fatalf("Page = %+v, %v", page, err)
