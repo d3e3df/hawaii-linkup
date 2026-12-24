@@ -32,8 +32,9 @@ func run() error {
 	}
 	connectCtx, cancel := context.WithTimeout(context.Background(), settings.DatabaseConnectTimeout)
 	pool, err := postgres.NewPool(connectCtx, postgres.Config{
-		DatabaseURL: settings.DatabaseURL,
-		MaxConns:    settings.DatabaseMaxConns,
+		DatabaseURL:   settings.DatabaseURL,
+		MaxConns:      settings.DatabaseMaxConns,
+		PingOnAcquire: true,
 	})
 	cancel()
 	if err != nil {
