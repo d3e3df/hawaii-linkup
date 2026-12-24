@@ -10,8 +10,9 @@ import (
 )
 
 type Config struct {
-	DatabaseURL string
-	MaxConns    int32
+	DatabaseURL   string
+	MaxConns      int32
+	PingOnAcquire bool
 }
 
 func NewPool(ctx context.Context, config Config) (*pgxpool.Pool, error) {
@@ -23,6 +24,9 @@ func NewPool(ctx context.Context, config Config) (*pgxpool.Pool, error) {
 		return nil, errors.New("postgres: max connections must be positive")
 	}
 	poolConfig.MaxConns = config.MaxConns
+	if config.PingOnAcquire {
+		poolConfig.ShouldPing = func(context.Context, pgxpool.ShouldPingParams) bool { return true }
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: create pool: %w", err)

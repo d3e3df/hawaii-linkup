@@ -35,11 +35,7 @@ type testAPI struct {
 func newTestAPI(t *testing.T) testAPI {
 	t.Helper()
 	store := memory.NewDemoStore()
-	profiles, err := store.ListUsers()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dependency, err := profileapi.NewServer(profiles, profileapi.ModeOK, 250*time.Millisecond)
+	dependency, err := profileapi.NewServer(store, profileapi.ModeOK, 250*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}

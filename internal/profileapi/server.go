@@ -1,6 +1,7 @@
 package profileapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	domainerrors "hawaii-linkup/internal/domain/errors"
 	domain "hawaii-linkup/internal/domain/models"
 )
 
@@ -26,28 +28,28 @@ type Server struct {
 	mu        sync.RWMutex
 	mode      Mode
 	slowDelay time.Duration
-	profiles  map[string]domain.User
+	profiles  ProfileReader
 }
 
-func NewServer(profiles []domain.User, mode Mode, slowDelay time.Duration) (*Server, error) {
+type ProfileReader interface {
+	GetUserContext(ctx context.Context, id string) (domain.User, error)
+}
+
+func NewServer(profiles ProfileReader, mode Mode, slowDelay time.Duration) (*Server, error) {
 	if !validMode(mode) {
 		return nil, fmt.Errorf("profile api: invalid mode %q", mode)
 	}
 	if slowDelay <= 0 {
 		return nil, errors.New("profile api: slow delay must be positive")
 	}
-	server := &Server{
+	if profiles == nil {
+		return nil, errors.New("profile api: profile reader is required")
+	}
+	return &Server{
 		mode:      mode,
 		slowDelay: slowDelay,
-		profiles:  make(map[string]domain.User, len(profiles)),
-	}
-	for _, profile := range profiles {
-		if profile.ID == "" {
-			return nil, errors.New("profile api: empty profile id")
-		}
-		server.profiles[profile.ID] = profile
-	}
-	return server, nil
+		profiles:  profiles,
+	}, nil
 }
 
 func (s *Server) Handler() http.Handler {
@@ -105,9 +107,13 @@ func (s *Server) getProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	profile, ok := s.profiles[r.PathValue("id")]
-	if !ok {
+	profile, err := s.profiles.GetUserContext(r.Context(), r.PathValue("id"))
+	if errors.Is(err, domainerrors.ErrNotFound) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "profile not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "profile lookup failed"})
 		return
 	}
 	writeJSON(w, http.StatusOK, profileDTO{

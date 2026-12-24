@@ -133,7 +133,7 @@ u1 лайкает u5: rejected
 
 Требуется curl для терминальных примеров. Для выполнения `.http`-файла в VSCode нужно расширение REST Client (`humao.rest-client`). Публичный API и доступ к нему не нужны: зависимость запускается локально.
 
-В первом терминале запустить Profile API:
+На текущей ветке сначала подготовьте PostgreSQL по инструкции ЛР4. В первом терминале запустите Profile API.
 
 ```bash
 go run ./cmd/profileapi
@@ -202,7 +202,7 @@ docker compose up -d postgres
 
 Повтор Like сохраняет прежний no-op, а `matched_now:true` возвращается только команде, создавшей активный match. Результат читается через `GET /v1/me/pairs/{targetID}`, влияет на выдачу и сохраняется при пересоздании приложения. Integration-тесты проверяют успех, повтор, встречную и повторную конкуренцию через разные соединения, rollback после промежуточного INSERT реакции, persistence и timeout ожидания блокировки.
 
-Перед запуском LinkUp теперь необходимо применить миграции и fixtures, затем использовать прежние команды `go run ./cmd/profileapi` и `go run ./cmd/linkup`. При нестандартном `LINKUP_DB_PORT` также установите соответствующий `DATABASE_URL`.
+Перед запуском примените миграции и fixtures, затем запустите `go run ./cmd/profileapi` и `go run ./cmd/linkup`. Profile API читает профиль по ID из `users` при каждом запросе. При нестандартном `LINKUP_DB_PORT` задайте одинаковый `DATABASE_URL` для обоих процессов.
 
 ### B — блокировка пользователя
 
@@ -321,7 +321,7 @@ SIGTERM закрывает приём и останавливает monitor. З�
 
 Для полной проверки используйте Linux с Go 1.25+, C-компилятором для `-race` и Docker Compose с `up --wait`. Образы версии `golang:1.25.0-alpine`, `alpine:3.22.1` и `postgres:16.10-alpine` заданы в конфигурации. Compose публикует HTTP и учебный Profile API на loopback. Backend обращается к `postgres:5432`, `profileapi:8081` и `ranking:9090` во внутренней сети. Profile API собирается с backend в одном образе и запускается отдельной командой. Для местных портов и лимитов используйте [.env.example](.env.example).
 
-Для демонстрационного запуска выполнить из корня проекта. На первом запуске задача `migrate` создаёт схему и загружает фикстуры. При повторном создании backend используйте `up --no-deps --force-recreate backend`.
+Выполните команды из корня проекта. На первом запуске задача `migrate` создаёт схему и загружает фикстуры. После пересборки общего образа используйте `up -d --no-deps --force-recreate profileapi backend`.
 
 ```bash
 docker compose -p linkup-lr56-demo build backend ranking

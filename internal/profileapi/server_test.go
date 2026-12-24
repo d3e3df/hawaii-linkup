@@ -10,11 +10,11 @@ import (
 	"time"
 
 	"hawaii-linkup/internal/adapter/profilehttp"
-	domain "hawaii-linkup/internal/domain/models"
+	"hawaii-linkup/internal/repository/memory"
 )
 
 func TestServerModesAndRecovery(t *testing.T) {
-	dependency, err := NewServer([]domain.User{{ID: "u1", Active: true}}, ModeOK, 200*time.Millisecond)
+	dependency, err := NewServer(memory.NewDemoStore(), ModeOK, 200*time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func setMode(t *testing.T, baseURL string, mode Mode) {
 }
 
 func TestServerRejectsInvalidMode(t *testing.T) {
-	dependency, err := NewServer(nil, ModeOK, time.Second)
+	dependency, err := NewServer(memory.NewStore(), ModeOK, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,19 +87,20 @@ func TestServerRejectsInvalidMode(t *testing.T) {
 }
 
 func TestServerValidatesSettings(t *testing.T) {
-	if _, err := NewServer(nil, Mode("bad"), time.Second); err == nil {
+	store := memory.NewStore()
+	if _, err := NewServer(store, Mode("bad"), time.Second); err == nil {
 		t.Fatal("expected invalid mode error")
 	}
-	if _, err := NewServer(nil, ModeOK, 0); err == nil {
+	if _, err := NewServer(store, ModeOK, 0); err == nil {
 		t.Fatal("expected invalid delay error")
 	}
-	if _, err := NewServer([]domain.User{{ID: ""}}, ModeOK, time.Second); err == nil {
-		t.Fatal("expected empty id error")
+	if _, err := NewServer(nil, ModeOK, time.Second); err == nil {
+		t.Fatal("expected missing reader error")
 	}
 }
 
 func ExampleServer() {
-	dependency, _ := NewServer([]domain.User{{ID: "u1", Active: true}}, ModeOK, time.Second)
+	dependency, _ := NewServer(memory.NewStore(), ModeOK, time.Second)
 	_ = dependency.Handler()
 	fmt.Println("profile API handler created")
 	// Output: profile API handler created
