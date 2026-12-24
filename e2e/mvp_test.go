@@ -52,6 +52,7 @@ func TestLinkUpMVP(t *testing.T) {
 	s.startServices(t)
 	phase("migrations", s.checkMigrations)
 	phase("ranking", s.checkRanking)
+	phase("new-profile", s.checkNewProfile)
 	var target string
 	phase("match", func(t *testing.T) { target = s.createMatch(t) })
 	phase("recovery", func(t *testing.T) { s.checkRecovery(t, target) })
@@ -147,11 +148,13 @@ func (s *stack) query(t *testing.T, db, sql string) string {
 func (s *stack) useDatabase(t *testing.T, db string) {
 	t.Helper()
 	env := []string{"LINKUP_DATABASE_URL=" + dsn("postgres:5432", db)}
-	out, err := s.runCompose(t.Context(), time.Minute, "", env, "up", "-d", "--no-deps", "--force-recreate", "backend")
+	out, err := s.runCompose(t.Context(), time.Minute, "", env, "up", "-d", "--no-deps", "--force-recreate", "profileapi", "backend")
 	if err != nil {
-		t.Fatalf("recreate backend: %v: %s", err, safeOutput(out))
+		t.Fatalf("recreate profileapi and backend: %v: %s", err, safeOutput(out))
 	}
 	s.backend = s.url(t, "backend", "8080")
+	s.profile = s.url(t, "profileapi", "8081")
+	s.wait(t, s.profile+"/healthz", "", 200, "")
 }
 
 func dsn(addr, db string) string {
@@ -382,6 +385,24 @@ func (s *stack) checkRanking(t *testing.T) {
 	equal(t, "fallback cards", cards(t, s.rec(t, page, "fallback")), cards(t, first))
 	s.compose(t, "start", "ranking")
 	equal(t, "recovered cards", cards(t, s.rec(t, page, "remote")), cards(t, first))
+}
+
+func (s *stack) checkNewProfile(t *testing.T) {
+	const user, target = "u1", "u901"
+	profileURL := s.profile + "/v1/profiles/" + target
+	like := me + "/likes/" + target
+	s.call(t, "GET", profileURL, "", nil, 404)
+	s.check(t, "PUT", like, user, 404, object{"code": "target_not_found"})
+
+	s.query(t, "linkup", `
+		INSERT INTO users (id, name, age, city, interests, active)
+		VALUES ('u901', 'New profile', 25, 'Казань', ARRAY['new-profile-test'], true);
+	`)
+	fields(t, s.call(t, "GET", profileURL, "", nil, 200).body, object{"id": target, "name": "New profile", "active": true})
+	cards := s.check(t, "GET", me+"/recommendations?interest=new-profile-test", user, 200, nil)
+	equal(t, "new profile in recommendations", ids(t, cards), []string{target})
+	s.check(t, "PUT", like, user, 200, object{"outcome": "pending", "changed": true, "likes": 1})
+	s.checkRows(t, "reactions", user, target, 1)
 }
 
 func (s *stack) checkRows(t *testing.T, table, a, b string, n int) {

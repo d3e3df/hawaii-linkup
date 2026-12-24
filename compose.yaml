@@ -65,6 +65,11 @@ services:
     entrypoint: ["/usr/local/bin/profileapi"]
     environment:
       PROFILE_ADDR: "0.0.0.0:8081"
+      DATABASE_URL: "${LINKUP_DATABASE_URL:-postgres://linkup:linkup@postgres:5432/linkup?sslmode=disable}"
+      LINKUP_DB_MAX_CONNS: "${LINKUP_DB_MAX_CONNS:-10}"
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${LINKUP_PROFILE_PORT:-8081}:8081"
 

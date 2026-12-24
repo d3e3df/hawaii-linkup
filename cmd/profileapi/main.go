@@ -1,13 +1,16 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"net/http"
 	"os"
 	"time"
 
+	"hawaii-linkup/internal/config"
 	"hawaii-linkup/internal/profileapi"
+	"hawaii-linkup/internal/repository/postgres"
 )
 
 func main() {
@@ -23,11 +26,22 @@ func run() error {
 	if err != nil || slowDelay <= 0 {
 		return errors.New("PROFILE_SLOW_DELAY must be a positive duration")
 	}
-	profiles, err := profileapi.DemoProfiles()
+	settings, err := config.Load()
 	if err != nil {
 		return err
 	}
-	dependency, err := profileapi.NewServer(profiles, mode, slowDelay)
+	connectCtx, cancel := context.WithTimeout(context.Background(), settings.DatabaseConnectTimeout)
+	pool, err := postgres.NewPool(connectCtx, postgres.Config{
+		DatabaseURL: settings.DatabaseURL,
+		MaxConns:    settings.DatabaseMaxConns,
+	})
+	cancel()
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	dependency, err := profileapi.NewServer(postgres.NewStore(pool), mode, slowDelay)
 	if err != nil {
 		return err
 	}
