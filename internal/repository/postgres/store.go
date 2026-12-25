@@ -255,14 +255,39 @@ func likesPreserved(current, next domain.Pair) bool {
 }
 
 func commit(ctx context.Context, tx pgx.Tx) error {
-	if err := tx.Commit(ctx); err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01") {
-			return fmt.Errorf("postgres: commit: %w", domainerrors.ErrTransactionRetryable)
-		}
-		return fmt.Errorf("postgres: commit: %w: %w", domainerrors.ErrCommitUnconfirmed, err)
+	err := tx.Commit(ctx)
+	if err == nil {
+		return nil
 	}
-	return nil
+	var pgErr *pgconn.PgError
+	outcome := domainerrors.ErrCommitUnconfirmed
+	switch {
+	case pgconn.SafeToRetry(err), errors.Is(err, pgx.ErrTxClosed):
+		return fmt.Errorf("postgres: commit: %w", databaseError(err))
+	case errors.Is(err, pgx.ErrTxCommitRollback):
+		outcome = domainerrors.ErrCommitRejected
+	case errors.As(err, &pgErr):
+		outcome = commitServerOutcome(pgErr)
+	}
+	return fmt.Errorf("postgres: commit: %w: %w", outcome, err)
+}
+
+func commitServerOutcome(err *pgconn.PgError) error {
+	severity := err.SeverityUnlocalized
+	if severity == "" {
+		severity = err.Severity
+	}
+	if severity == "FATAL" || severity == "PANIC" || strings.HasPrefix(err.Code, "08") {
+		return domainerrors.ErrCommitUnconfirmed
+	}
+	switch err.Code {
+	case "40003", "57P01", "57P02":
+		return domainerrors.ErrCommitUnconfirmed
+	case "40001", "40P01":
+		return domainerrors.ErrTransactionRetryable
+	default:
+		return domainerrors.ErrCommitRejected
+	}
 }
 
 func databaseError(err error) error {
