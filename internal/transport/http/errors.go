@@ -89,6 +89,13 @@ func classifyInfrastructureError(err error) (status int, code, message string) {
 		return http.StatusGatewayTimeout, "request_timeout", "Превышен бюджет запроса"
 	case errors.Is(err, context.Canceled):
 		return http.StatusRequestTimeout, "request_canceled", "Запрос отменён"
+	default:
+		return classifyDependencyError(err)
+	}
+}
+
+func classifyDependencyError(err error) (status int, code, message string) {
+	switch {
 	case errors.Is(err, profilehttp.ErrTimeout):
 		return http.StatusGatewayTimeout, "profile_timeout", "Profile API не ответил вовремя"
 	case errors.Is(err, profilehttp.ErrResponseTooLarge):
