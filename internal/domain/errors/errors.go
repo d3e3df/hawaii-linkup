@@ -12,6 +12,7 @@ var (
 	ErrDatabaseUnavailable  = errors.New("database unavailable")
 	ErrDatabaseTimeout      = errors.New("database timeout")
 	ErrTransactionRetryable = errors.New("transaction retryable")
+	ErrCommitRejected       = errors.New("commit rejected")
 	ErrCommitUnconfirmed    = errors.New("commit unconfirmed")
 	ErrVersionConflict      = errors.New("version conflict")
 )

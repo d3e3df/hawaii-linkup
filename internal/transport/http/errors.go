@@ -73,6 +73,10 @@ func classifyError(err error) (status int, code, message string) {
 
 func classifyInfrastructureError(err error) (status int, code, message string) {
 	switch {
+	case errors.Is(err, domainerrors.ErrCommitUnconfirmed):
+		return http.StatusServiceUnavailable, "commit_unconfirmed", "Результат операции неизвестен; проверьте состояние"
+	case errors.Is(err, domainerrors.ErrCommitRejected):
+		return http.StatusInternalServerError, "commit_rejected", "Не удалось зафиксировать изменения"
 	case errors.Is(err, domainerrors.ErrOverloaded):
 		return http.StatusServiceUnavailable, "overloaded", "Очередь запросов заполнена"
 	case errors.Is(err, domainerrors.ErrDraining):
@@ -99,8 +103,6 @@ func classifyInfrastructureError(err error) (status int, code, message string) {
 		return http.StatusGatewayTimeout, "request_timeout", "Превышен бюджет запроса"
 	case errors.Is(err, domainerrors.ErrTransactionRetryable):
 		return http.StatusServiceUnavailable, "transaction_retryable", "Операцию можно повторить позже"
-	case errors.Is(err, domainerrors.ErrCommitUnconfirmed):
-		return http.StatusServiceUnavailable, "commit_unconfirmed", "Результат операции неизвестен; проверьте состояние"
 	default:
 		return http.StatusInternalServerError, "internal_error", "Внутренняя ошибка сервера"
 	}
